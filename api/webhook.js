@@ -32,6 +32,36 @@ export default async function handler(req, res) {
     const filePath = fileInfo.result.file_path;
     const fileUrl = `https://api.telegram.org/file/bot${botToken}/${filePath}`;
 
+    // --- Parse Caption for Settings ---
+    const caption = msg.caption || '';
+    const qpvMatch = caption.match(/\/qpv (\d+)/i);
+    const timerMatch = caption.match(/\/timer (\d+)/i);
+    const voiceMatch = caption.match(/\/voice (\d+)/i);
+    const speedMatch = caption.match(/\/speed ([\d\.]+)/i);
+    const ratioMatch = caption.match(/\/ratio (\d+):(\d+)/i);
+    const workersMatch = caption.match(/\/workers (\d+)/i);
+    const explMatch = caption.match(/\/expl/i) ? "--show-expl" : "";
+
+    const inputs = {
+      input_url: fileUrl,
+      chat_id: String(chatId),
+    };
+    if (qpvMatch) inputs.qpv = qpvMatch[1];
+    if (timerMatch) inputs.timer = timerMatch[1];
+    if (voiceMatch) inputs.voice_idx = voiceMatch[1];
+    if (speedMatch) inputs.speed = speedMatch[1];
+    if (workersMatch) inputs.workers = workersMatch[1];
+    if (explMatch) inputs.show_expl = explMatch;
+    
+    if (ratioMatch) {
+      const w = parseInt(ratioMatch[1]);
+      const h = parseInt(ratioMatch[2]);
+      if (w === 9 && h === 16) { inputs.width = '1080'; inputs.height = '1920'; }
+      else if (w === 16 && h === 9) { inputs.width = '1920'; inputs.height = '1080'; }
+      else if (w === 1 && h === 1) { inputs.width = '1080'; inputs.height = '1080'; }
+      else { inputs.width = (w * 100).toString(); inputs.height = (h * 100).toString(); }
+    }
+
     // 2. Trigger the GitHub Actions workflow, passing the file URL + chat id
     const ghResp = await fetch(
       `https://api.github.com/repos/${process.env.GITHUB_REPO}/actions/workflows/make-shorts.yml/dispatches`,
@@ -44,17 +74,17 @@ export default async function handler(req, res) {
         },
         body: JSON.stringify({
           ref: 'main',
-          inputs: {
-            input_url: fileUrl,
-            chat_id: String(chatId),
-          },
+          inputs: inputs,
         }),
       }
     );
 
     if (ghResp.ok) {
-      await sendMessage(botToken, chatId,
-        'File mil gayi. Video ban raha hai, ~2-5 minute lagenge...');
+      let replyMsg = 'File mil gayi. Video ban raha hai, ~2-5 minute lagenge...';
+      if (caption) {
+        replyMsg += `\nSettings detected:\n- qpv: ${inputs.qpv||'default'}\n- timer: ${inputs.timer||'default'}\n- voice: ${inputs.voice_idx||'default'}\n- ratio: ${inputs.width||'1080'}x${inputs.height||'1920'}\n- show_expl: ${inputs.show_expl ? 'Yes' : 'No'}`;
+      }
+      await sendMessage(botToken, chatId, replyMsg);
     } else {
       const errText = await ghResp.text();
       await sendMessage(botToken, chatId, 'Kuch galat hua workflow trigger karte waqt.');
